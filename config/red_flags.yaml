@@ -1,0 +1,31 @@
+emergency:
+  heavy_bleeding:
+    - "heavy bleeding"
+    - "bleeding heavily"
+    - "soaked pad"
+    - "passing clots"
+  convulsions:
+    - "convulsion"
+    - "fitting"
+    - "seizure"
+    - "unconscious"
+  severe_headache_vision:
+    - "blurred vision"
+    - "seeing spots"
+    - "severe headache"
+  reduced_fetal_movement:
+    - "baby not moving"
+    - "baby stopped moving"
+    - "no movement"
+
+priority:
+  fever:
+    - "high fever"
+    - "hot body"
+    - "chills"
+  swelling:
+    - "swollen face"
+    - "swollen hands"
+  persistent_vomiting:
+    - "vomiting everything"
+    - "cannot keep water down"
