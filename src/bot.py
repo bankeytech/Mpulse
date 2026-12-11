@@ -18,14 +18,16 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 from .alerts import AlertDispatcher
 from .arbiter import SafetyArbiter
 from .classifier import TriageClassifier
-from .logger import AuditLogger
+from .logger import AuditLogger, hash_user_id
 from src.schemas import CaseSummary, TriageLevel
 from .rules import RuleEngine
 from .summarizer import CaseSummarizer
@@ -43,8 +45,51 @@ _WELCOME_MESSAGE = (
     "you are. If anything feels very wrong, say so clearly."
 )
 
+# Sent when something unexpected breaks on our side. Must still direct a mother
+# in danger to care — a generic "please try again" is a health-safety risk.
+_SAFETY_ERROR_MESSAGE = (
+    "We could not process your message right now. If you have danger signs "
+    "such as heavy bleeding, severe headache, blurred vision, convulsions, "
+    "reduced baby movement, or high fever, please go to the nearest hospital "
+    "or clinic immediately."
+)
+
 _TELEGRAM_POLL_TIMEOUT_SECONDS = 35  # slight buffer over the 25s long-poll
 _TELEGRAM_SEND_TIMEOUT_SECONDS = 10
+_TELEGRAM_ERROR_BACKOFF_SECONDS = 3.0
+
+
+# ---------------------------------------------------------------------- #
+# Minimal zero-dependency .env loader
+# ---------------------------------------------------------------------- #
+
+def load_dotenv(path: str = ".env") -> None:
+    """Seed os.environ from a KEY=VALUE .env file, if present.
+
+    Only sets variables that are not already present (via os.environ.setdefault)
+    so real environment variables — exported by the shell, a systemd unit, or a
+    container runtime — always take precedence over the file. Strips a single
+    pair of matching single or double quotes from values. Ignores blank lines,
+    comment lines starting with '#', and lines without an '='.
+    """
+    env_path = Path(path)
+    if not env_path.exists():
+        return
+
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        if not sep:
+            continue
+        key = key.strip()
+        if not key:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
 
 
 class MPulsePipeline:
@@ -82,8 +127,6 @@ class MPulsePipeline:
         session_key = str(user_id)
 
         # ---- Session reset: /start or blank text ----
-        # Either signal means "begin fresh" — drop any half-finished
-        # conversation and prompt the mother to describe her symptoms.
         stripped = (text or "").strip()
         if not stripped or stripped.lower() == "/start":
             self._sessions.pop(session_key, None)
@@ -99,12 +142,9 @@ class MPulsePipeline:
         )
 
         # ---- Pre-LLM emergency short-circuit ----
-        # Deterministic regex check first: costs milliseconds and must never be
-        # queued behind a 15s local model timeout when a mother is bleeding.
         initial_rule = self.rules.evaluate(combined_user_text, danger_signs=[])
 
         if initial_rule.triggered and initial_rule.level == TriageLevel.EMERGENCY:
-            # Rules alone confirm an emergency — skip the LLM entirely.
             summary = CaseSummary(
                 chief_complaint=text.strip() or "unspecified symptom",
                 danger_signs=list(initial_rule.matched_rules),
@@ -200,7 +240,12 @@ def run_telegram_polling(
                 base, offset, _TELEGRAM_POLL_TIMEOUT_SECONDS
             )
         except Exception as exc:  # noqa: BLE001 — never crash the loop
-            print(f"[telegram] getUpdates failed: {exc}")
+            # Back off before retrying: without this, a dropped Wi-Fi would
+            # spin this loop thousands of times per second, hammering the API
+            # (and getting rate-limited) the moment the network returns.
+            print(f"[telegram] getUpdates failed: {exc}; retrying in "
+                  f"{_TELEGRAM_ERROR_BACKOFF_SECONDS:g}s")
+            time.sleep(_TELEGRAM_ERROR_BACKOFF_SECONDS)
             continue
 
         for update in updates:
@@ -219,18 +264,22 @@ def run_telegram_polling(
             try:
                 reply = pipeline.handle_message(chat_id, text)
             except Exception as exc:  # noqa: BLE001 — keep the bot responding
-                reply = (
-                    "Sorry, something went wrong on our side. Please try again "
-                    "in a moment."
+                # Even on internal failure, direct a mother in danger to care.
+                reply = _SAFETY_ERROR_MESSAGE
+                print(
+                    f"[telegram] pipeline error for chat "
+                    f"{hash_user_id(chat_id)}: {exc}"
                 )
-                print(f"[telegram] pipeline error for chat {chat_id}: {exc}")
 
             try:
                 _telegram_send_message(
                     base, chat_id, reply, _TELEGRAM_SEND_TIMEOUT_SECONDS
                 )
             except Exception as exc:  # noqa: BLE001 — log and keep polling
-                print(f"[telegram] sendMessage failed for chat {chat_id}: {exc}")
+                print(
+                    f"[telegram] sendMessage failed for chat "
+                    f"{hash_user_id(chat_id)}: {exc}"
+                )
 
 
 def _telegram_get_updates(
@@ -264,6 +313,7 @@ def _telegram_send_message(
 # ---------------------------------------------------------------------- #
 
 if __name__ == "__main__":
+    load_dotenv()
     if os.getenv("TELEGRAM_BOT_TOKEN", "").strip():
         run_telegram_polling()
     else:

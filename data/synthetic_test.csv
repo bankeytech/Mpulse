@@ -1,0 +1,37 @@
+id,text,label,stage,variation_type,is_synthetic
+SYN-015,convulshun started 10 minutes ago,EMERGENCY,pregnancy,typo,true
+SYN-062,my face and hands are swollen,PRIORITY,pregnancy,standard,true
+SYN-128,small back pain when I stand for long,ROUTINE,pregnancy,paraphrase,true
+SYN-008,I am bleeding from the vagina and it is not stopping,EMERGENCY,pregnancy,standard,true
+SYN-032,my baby is very cold and not responding,EMERGENCY,baby,standard,true
+SYN-056,baby is not breathing and is blue,EMERGENCY,baby,standard,true
+SYN-127,I am craving some foods and losing appetite for others,ROUTINE,pregnancy,standard,true
+SYN-095,my baby has a small wite patch in the mouth,PRIORITY,baby,typo,true
+SYN-154,my pikin is sneezing small but is playing well,ROUTINE,baby,paraphrase,true
+SYN-168,I have mild mood swings and cry sometimes,ROUTINE,pregnancy,paraphrase,true
+SYN-072,hi feaver since last nite,PRIORITY,pregnancy,typo,true
+SYN-143,small pain in my belle after delivery,ROUTINE,after birth,paraphrase,true
+SYN-144,my breast is paining me small when I breastfeed,ROUTINE,after birth,paraphrase,true
+SYN-161,I am having mood swings,ROUTINE,pregnancy,standard,true
+SYN-021,I have high fever and my wound is smelling,EMERGENCY,after birth,standard,true
+SYN-025,my body is very hot and I am shivering after birth,EMERGENCY,after birth,paraphrase,true
+SYN-110,no bleeding but my breast is swollen and hot,PRIORITY,after birth,negation,true
+SYN-093,my baby is not taking breast well,EMERGENCY,baby,paraphrase,true
+SYN-157,the baby is doing small somehow,ROUTINE,baby,vague,true
+SYN-100,I have a lot of white discharge,PRIORITY,pregnancy,standard,true
+SYN-054,severe hedache after birth and I cannot see,EMERGENCY,after birth,typo,true
+SYN-107,I am having heavy after-birth pains,PRIORITY,after birth,paraphrase,true
+SYN-011,my vision is blurry and my head is paining me seriously,EMERGENCY,pregnancy,paraphrase,true
+SYN-047,I cannot see well and my head is heavy,EMERGENCY,pregnancy,paraphrase,true
+SYN-132,mild backpayne when I walk,ROUTINE,pregnancy,typo,true
+SYN-069,my feet and face are puffy,PRIORITY,pregnancy,paraphrase,true
+SYN-017,my body is not doing well at all,PRIORITY,pregnancy,vague,true
+SYN-153,the baby is having small gas and is fine otherwise,ROUTINE,baby,paraphrase,true
+SYN-023,heavy bleeding after birth with large clots,EMERGENCY,after birth,standard,true
+SYN-039,my baby is not acting like himself,PRIORITY,baby,vague,true
+SYN-148,"no fever and no heavy bleeding, just mild wound pain",ROUTINE,after birth,negation,true
+SYN-104,I have leg cramps at night that wake me up,PRIORITY,pregnancy,paraphrase,true
+SYN-063,I have been vomiting since yesterday and cannot keep food down,PRIORITY,pregnancy,standard,true
+SYN-043,I fell down and I am bleeding,EMERGENCY,pregnancy,standard,true
+SYN-129,my chest is burning after I eat,ROUTINE,pregnancy,paraphrase,true
+SYN-096,baby eyes are yelow and he is sleepy,PRIORITY,baby,typo,true

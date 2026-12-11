@@ -1,0 +1,145 @@
+id,text,label,stage,variation_type,is_synthetic
+SYN-058,baby is very weak and not sucking,EMERGENCY,baby,standard,true
+SYN-064,I have frequent urination and it is paining me,PRIORITY,pregnancy,standard,true
+SYN-035,my pikin is shaking and his body is hot,EMERGENCY,baby,paraphrase,true
+SYN-026,hevy bleading after deliveri,EMERGENCY,after birth,typo,true
+SYN-024,blood is pouring from me after I delivered,EMERGENCY,after birth,paraphrase,true
+SYN-176,baby has mild colic in the evening,ROUTINE,baby,standard,true
+SYN-044,my blood pressure is very high and I have headache,EMERGENCY,pregnancy,standard,true
+SYN-089,my baby is not feeding well and is losing weight,EMERGENCY,baby,standard,true
+SYN-123,slight nausea in the morning,ROUTINE,pregnancy,standard,true
+SYN-151,baby is sneezing sometimes but feeding well,ROUTINE,baby,standard,true
+SYN-010,my baby is not moving at all today,EMERGENCY,pregnancy,paraphrase,true
+SYN-066,I have heartburn that is disturbing me,PRIORITY,pregnancy,standard,true
+SYN-028,something is not right after my delivery,PRIORITY,after birth,vague,true
+SYN-086,my wound is paining me and I have smal feaver,PRIORITY,after birth,typo,true
+SYN-067,my legs are swelling and I have leg cramps,PRIORITY,pregnancy,standard,true
+SYN-052,my bleeding after birth is too much,EMERGENCY,after birth,paraphrase,true
+SYN-004,I am seeing double and my head is pounding,EMERGENCY,pregnancy,standard,true
+SYN-048,I am having fits and I am pregnant,EMERGENCY,pregnancy,standard,true
+SYN-103,I am having severe heartburn and cannot sleep,PRIORITY,pregnancy,standard,true
+SYN-078,no headache but my face and legs are swollen,PRIORITY,pregnancy,negation,true
+SYN-142,my stitches are itching small but not paining,ROUTINE,after birth,standard,true
+SYN-088,no heavy bleeding but my wound is very painful,PRIORITY,after birth,negation,true
+SYN-060,baby has stopped breathing,EMERGENCY,baby,standard,true
+SYN-050,my baby came out but the placenta has not come,EMERGENCY,after birth,standard,true
+SYN-053,I am feeling dizzy and bleeding after delivery,EMERGENCY,after birth,standard,true
+SYN-099,I have been having contractions but they are not regular,PRIORITY,pregnancy,standard,true
+SYN-090,baby has yellow eyes and yellow skin,PRIORITY,baby,standard,true
+SYN-079,my newborn is weak and refuses breastmilk,EMERGENCY,baby,standard,true
+SYN-075,my stomach feels funny and I am uncomfortable,PRIORITY,pregnancy,vague,true
+SYN-174,small tiredness and I am sleeping well,ROUTINE,after birth,paraphrase,true
+SYN-111,my baby has not passed stool since birth,PRIORITY,baby,standard,true
+SYN-022,I cannot breathe well and my chest is paining me,EMERGENCY,after birth,standard,true
+SYN-152,my newborn has mild cradle cap on the head,ROUTINE,baby,standard,true
+SYN-117,baby has smal feaver and is crying plenty,PRIORITY,baby,typo,true
+SYN-092,baby has discharge from the eye,PRIORITY,baby,standard,true
+SYN-040,no crying from the baby since morning,EMERGENCY,baby,negation,true
+SYN-175,"no bleeding and no fever, only small breast soreness",ROUTINE,after birth,negation,true
+SYN-074,vomitin since yestaday and I cannot eat,PRIORITY,pregnancy,typo,true
+SYN-013,hevy bleading since morning,EMERGENCY,pregnancy,typo,true
+SYN-156,my baby is passing gas plenty but feeding wel,ROUTINE,baby,typo,true
+SYN-121,mild lower back ache when I walk,ROUTINE,pregnancy,standard,true
+SYN-014,blured vison and severe hedache,EMERGENCY,pregnancy,typo,true
+SYN-136,I have small ache here and there,ROUTINE,pregnancy,vague,true
+SYN-149,my baby has mild rash on the face,ROUTINE,baby,standard,true
+SYN-112,baby is vomiting after every feed,PRIORITY,baby,standard,true
+SYN-083,my pikin is weak and is not sucking breast,EMERGENCY,baby,paraphrase,true
+SYN-097,the baby is not fine,PRIORITY,baby,vague,true
+SYN-037,my baby is convulshing,EMERGENCY,baby,typo,true
+SYN-012,water is leaking from me before my due date,EMERGENCY,pregnancy,paraphrase,true
+SYN-002,my water broke and green water is coming out,EMERGENCY,pregnancy,standard,true
+SYN-147,I feel small discomfort after birth,ROUTINE,after birth,vague,true
+SYN-030,my newborn is not breathing well,EMERGENCY,baby,standard,true
+SYN-038,baby has hi feaver and is not brestfeeding,EMERGENCY,baby,typo,true
+SYN-106,my breast is swollen and very painful,PRIORITY,after birth,standard,true
+SYN-029,no fever but I am bleeding plenty after birth,EMERGENCY,after birth,negation,true
+SYN-155,baby has smal rash on the fase,ROUTINE,baby,typo,true
+SYN-119,no fever but baby is vomiting after feed,PRIORITY,baby,negation,true
+SYN-135,my stomach feels funny but it is not serious,ROUTINE,pregnancy,vague,true
+SYN-150,my baby is passing stool well but has small gas,ROUTINE,baby,standard,true
+SYN-007,severe abdominal pain that is getting worse,EMERGENCY,pregnancy,standard,true
+SYN-171,my breast is leaking milk small,ROUTINE,after birth,standard,true
+SYN-033,newborn has yellow eyes and is not feeding,EMERGENCY,baby,standard,true
+SYN-027,hi feaver and my wound is paining,EMERGENCY,after birth,typo,true
+SYN-049,I am passing big clots after delivery,EMERGENCY,after birth,standard,true
+SYN-165,my nose bleeds small sometimes,ROUTINE,pregnancy,standard,true
+SYN-098,no fever but baby has small bumps on the skin,PRIORITY,baby,negation,true
+SYN-071,my waist is hurting me well well,PRIORITY,pregnancy,paraphrase,true
+SYN-120,my baby is not passing urine well,PRIORITY,baby,standard,true
+SYN-102,my gums are bleeding and my nose bleeds sometimes,PRIORITY,pregnancy,standard,true
+SYN-036,the baby is not waking up to feed,EMERGENCY,baby,paraphrase,true
+SYN-070,I cannot stop throwing up since yesterday,PRIORITY,pregnancy,paraphrase,true
+SYN-005,severe headache that will not go away with paracetamol,EMERGENCY,pregnancy,standard,true
+SYN-158,"no fever and no vomiting, baby is feeding well",ROUTINE,baby,negation,true
+SYN-139,I have mild after-birth pain when I move,ROUTINE,after birth,standard,true
+SYN-159,I have mild swelling of my feet in the evening,ROUTINE,pregnancy,standard,true
+SYN-081,my wound is paining me and I have small fever,PRIORITY,after birth,standard,true
+SYN-020,I am bleeding heavily after delivery and the pad is soaked,EMERGENCY,after birth,standard,true
+SYN-051,I have severe headache after birth and blurred vision,EMERGENCY,after birth,standard,true
+SYN-065,my back is paining me seriously,PRIORITY,pregnancy,standard,true
+SYN-084,my body is hot small after delivery,PRIORITY,after birth,paraphrase,true
+SYN-133,slight nausia in the mrning,ROUTINE,pregnancy,typo,true
+SYN-046,there is blood and I am 8 months pregnant,EMERGENCY,pregnancy,paraphrase,true
+SYN-009,there is plenty blood coming from my private part,EMERGENCY,pregnancy,paraphrase,true
+SYN-125,I am always tired and sleepy,ROUTINE,pregnancy,standard,true
+SYN-172,I have small back pain after birth,ROUTINE,after birth,standard,true
+SYN-085,hi feaver after deliveri,PRIORITY,after birth,typo,true
+SYN-016,I just feel strange today and something is wrong,PRIORITY,pregnancy,vague,true
+SYN-082,I am having too much after-birth pain,PRIORITY,after birth,standard,true
+SYN-105,I am itching all over my body,PRIORITY,pregnancy,standard,true
+SYN-140,my breast is slightly sore when baby sucks,ROUTINE,after birth,standard,true
+SYN-094,the baby's eyes are yellow and he is too sleepy,PRIORITY,baby,paraphrase,true
+SYN-130,I feel like throwing up small in the morning,ROUTINE,pregnancy,paraphrase,true
+SYN-057,my baby has not passed urine since birth,PRIORITY,baby,standard,true
+SYN-180,no fever and baby is feeding and sleeping well,ROUTINE,baby,negation,true
+SYN-045,water broke at 30 weeks and I feel pain,EMERGENCY,pregnancy,standard,true
+SYN-001,I am bleeding heavily and the blood is bright red,EMERGENCY,pregnancy,standard,true
+SYN-137,"no bleeding and no headache, just mild back pain",ROUTINE,pregnancy,negation,true
+SYN-115,my pikin is vomiting milk after feeding,PRIORITY,baby,paraphrase,true
+SYN-101,I have severe constipation and cannot pass stool,PRIORITY,pregnancy,standard,true
+SYN-163,small leg cramps at night,ROUTINE,pregnancy,paraphrase,true
+SYN-179,baby has smal hiccups after feeding,ROUTINE,baby,typo,true
+SYN-164,I have mild constipation,ROUTINE,pregnancy,standard,true
+SYN-162,I have frequent urination at night,ROUTINE,pregnancy,standard,true
+SYN-076,I am not myself since morning,PRIORITY,pregnancy,vague,true
+SYN-087,I do not feel well after my delivery,PRIORITY,after birth,vague,true
+SYN-166,mild dizzines when I stand up quick,ROUTINE,pregnancy,typo,true
+SYN-146,my stiches are itching smal,ROUTINE,after birth,typo,true
+SYN-006,I have high fever and chills since last night,EMERGENCY,pregnancy,standard,true
+SYN-042,severe stomach pain and I am 32 weeks pregnant,EMERGENCY,pregnancy,standard,true
+SYN-055,my baby's body is jerking,EMERGENCY,baby,paraphrase,true
+SYN-173,mild afterpains when I breastfeed,ROUTINE,after birth,paraphrase,true
+SYN-116,the baby is having small fever,PRIORITY,baby,paraphrase,true
+SYN-169,small constipashun since last week,ROUTINE,pregnancy,typo,true
+SYN-131,I am feeling tired every time,ROUTINE,pregnancy,paraphrase,true
+SYN-109,I feel weak and dizzy after delivery,PRIORITY,after birth,vague,true
+SYN-122,heartburn after eating dinner,ROUTINE,pregnancy,standard,true
+SYN-113,my baby has a rash all over the body,PRIORITY,baby,standard,true
+SYN-061,my body is hot since last night,PRIORITY,pregnancy,standard,true
+SYN-019,no bleeding but I have the worst headache of my life,EMERGENCY,pregnancy,negation,true
+SYN-124,my breasts are tender and sore,ROUTINE,pregnancy,standard,true
+SYN-114,baby's cord is smelling small,PRIORITY,baby,standard,true
+SYN-068,I am feeling very hot inside my body,PRIORITY,pregnancy,paraphrase,true
+SYN-091,my newborn is always sleepy and will not wake to feed,EMERGENCY,baby,standard,true
+SYN-160,I have skin changes and dark line on my belly,ROUTINE,pregnancy,standard,true
+SYN-126,I have mild acne on my face,ROUTINE,pregnancy,standard,true
+SYN-108,my stitches are paining me and I see small fever,PRIORITY,after birth,typo,true
+SYN-138,"no fever and no vomiting, only small tiredness",ROUTINE,pregnancy,negation,true
+SYN-059,my newborn is vomiting green liquid,EMERGENCY,baby,standard,true
+SYN-077,no fever but I have been vomiting since yesterday,PRIORITY,pregnancy,negation,true
+SYN-141,I am having small tiredness after delivery,ROUTINE,after birth,standard,true
+SYN-041,I am having seizures and I am pregnant,EMERGENCY,pregnancy,standard,true
+SYN-145,mild tirednes after deliveri,ROUTINE,after birth,typo,true
+SYN-134,my breast is tenda and sore,ROUTINE,pregnancy,typo,true
+SYN-018,no pain but my baby stopped moving since yesterday,EMERGENCY,pregnancy,negation,true
+SYN-178,baby is feeding well but spits small milk,ROUTINE,baby,paraphrase,true
+SYN-167,I am craving sweets and cold water,ROUTINE,pregnancy,standard,true
+SYN-073,swolen feet and hands,PRIORITY,pregnancy,typo,true
+SYN-177,my baby has small milk spots on the face,ROUTINE,baby,standard,true
+SYN-080,I have fever since yesterday after birth,PRIORITY,after birth,standard,true
+SYN-034,baby's cord is bleeding,EMERGENCY,baby,standard,true
+SYN-118,my baby is crying too much and will not settle,PRIORITY,baby,vague,true
+SYN-003,baby has not kicked since yesterday,EMERGENCY,pregnancy,standard,true
+SYN-170,"no serious problem, just small nausea in the morning",ROUTINE,pregnancy,negation,true
+SYN-031,the baby is convulsing,EMERGENCY,baby,standard,true

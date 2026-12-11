@@ -19,6 +19,10 @@ emergency:
     - "no movement"
 
 priority:
+  vaginal_bleeding:
+    - "bleeding"
+    - "seeing blood"
+    - "spotting"
   fever:
     - "high fever"
     - "hot body"
