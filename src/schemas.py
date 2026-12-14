@@ -1,3 +1,15 @@
+"""Shared triage schema types (canonical source of truth).
+
+Both the deterministic classifier and the sklearn stand-in (via
+``src.ml_classifier.SklearnTriageClassifier``) and the ``SafetyArbiter``
+consume these types. Keeping a single canonical definition here means
+``isinstance`` / type-identity checks work consistently across the codebase.
+
+⚠️ Health-safety warning: these schemas carry no clinical validation. They
+describe the mechanics of a synthetic-data demo pipeline, not real patient
+triage. Emergency recall is the metric that matters most; real-world
+validation is required before any clinical use.
+"""
 from enum import IntEnum
 from typing import Literal, Optional
 
@@ -44,7 +56,7 @@ _STAGE_ALIASES: dict[str, str] = {
     "antenatal": "pregnancy",
     "expecting": "pregnancy",
     "expecting a baby": "pregnancy",
-    # after birth (incl. the underscore and hyphen drift you called out)
+    # after birth (incl. the underscore and hyphen drift)
     "after birth": "after birth",
     "afterbirth": "after birth",
     "after delivery": "after birth",
@@ -134,6 +146,9 @@ class ArbiterDecision(BaseModel):
     final_level: TriageLevel
     rule_level: Optional[TriageLevel] = None
     classifier_level: Optional[TriageLevel] = None
-    confidence: Optional[float] = None
+    # Defense-in-depth: upstream ClassifierResult already constrains confidence
+    # to [0, 1]; mirroring the bound here means a hand-constructed
+    # ArbiterDecision can't smuggle an out-of-range value into logs/audits.
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     escalated_due_to_uncertainty: bool = False
     reason: str
