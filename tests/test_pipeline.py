@@ -1,24 +1,56 @@
 # tests/test_pipeline.py
 """Unit tests for the MPulse pipeline and its core safety guarantees.
 
-Covers six properties that must never regress:
+Covers nine properties that must never regress:
   1. The arbiter never downgrades a rule-engine hit.
   2. The arbiter escalates low-confidence classifier output.
   3. The summarizer scrubs forbidden reassurance phrases.
   4. The pipeline short-circuits emergencies and multi-turn triages PII-free.
   5. The rule engine routes unqualified "bleeding" to PRIORITY.
   6. The summarizer nulls out hallucinated numbers with no textual anchor.
+  7. The summarizer preserves numbers the mother's words actually support.
+  8. The kill switch short-circuits the pipeline with no side effects.
+  9. Resuming the kill switch restores normal triage.
+
+Test-isolation invariant: every test that constructs an MPulsePipeline or a
+KillSwitch MUST inject an isolated flag_file (via tmp_path). Otherwise a
+failing test leaves logs/kill_switch.flag on disk and the next
+`python -m src.bot` run boots up paused — a real production footgun.
+The `_no_leaked_kill_switch_flag` autouse fixture below enforces this.
 """
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import pytest
 
 from src.alerts import AlertDispatcher
 from src.arbiter import SafetyArbiter
 from src.bot import MPulsePipeline
+from src.kill_switch import KillSwitch
 from src.logger import AuditLogger
 from src.schemas import CaseSummary, ClassifierResult, RuleResult, TriageLevel
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_kill_switch_flag():
+    """Guard against tests writing to the real logs/kill_switch.flag.
+
+    A previous test that forgot to inject an isolated KillSwitch would have
+    written the real flag file, and the next `python -m src.bot` invocation
+    would boot paused. Fail loudly instead of shipping a silent prod footgun.
+    """
+    real_flag = Path("logs") / "kill_switch.flag"
+    assert not real_flag.exists(), (
+        f"Test pollution detected: {real_flag} exists before this test. "
+        f"Either a previous test wrote to the real flag file (missing "
+        f"flag_file=tmp_path/...) or a manual bot run left it behind. "
+        f"Delete it with `rm logs/kill_switch.flag` and fix the offending "
+        f"test."
+    )
+    yield
 
 
 class _StubSummarizer:
@@ -38,6 +70,14 @@ class _StubSummarizer:
                 "How long have you had this symptom and how severe is it?"
             ),
         )
+
+
+def _isolated_kill_switch(tmp_path) -> KillSwitch:
+    """Return a KillSwitch whose flag file lives inside tmp_path.
+
+    Never touches logs/kill_switch.flag — see the module docstring.
+    """
+    return KillSwitch(flag_file=tmp_path / "kill_switch.flag")
 
 
 # ---------------------------------------------------------------------- #
@@ -108,6 +148,8 @@ def test_pipeline_emergency_short_circuit_and_multiturn(tmp_path) -> None:
         summarizer=_StubSummarizer(),
         logger=AuditLogger(audit_file),
         alerts=AlertDispatcher(alerts_file),
+        # Inject an isolated kill switch so we never touch the real flag file.
+        kill_switch=_isolated_kill_switch(tmp_path),
     )
 
     # --- Case A: Turn 1 emergency short-circuits the summarizer. ---
@@ -134,6 +176,7 @@ def test_pipeline_multiturn_clarify_then_triage(tmp_path) -> None:
         summarizer=_StubSummarizer(),
         logger=AuditLogger(audit_file),
         alerts=AlertDispatcher(alerts_file),
+        kill_switch=_isolated_kill_switch(tmp_path),
     )
 
     # --- Case B Turn 1: mild symptom -> clarifying question, no triage yet. ---
@@ -227,7 +270,6 @@ def test_summarizer_strips_hallucinated_numbers() -> None:
     assert summary.chief_complaint == "bleeding"
 
 
-
 # ---------------------------------------------------------------------- #
 # 7. Summarizer preserves numbers the mother's words actually support
 # ---------------------------------------------------------------------- #
@@ -258,4 +300,119 @@ def test_summarizer_preserves_grounded_numbers() -> None:
     assert summary.gestational_weeks == 28, (
         f"grounded gestational_weeks should survive, "
         f"got {summary.gestational_weeks!r}"
+    )
+
+
+# ---------------------------------------------------------------------- #
+# 8. Kill switch pauses the pipeline: no LLM, no audit, no alert
+# ---------------------------------------------------------------------- #
+
+def test_pipeline_paused_short_circuits_without_side_effects(
+    tmp_path, monkeypatch
+) -> None:
+    """When the kill switch is engaged, even an emergency message must not
+    reach the rule engine, summarizer, classifier, audit log, or alert
+    dispatcher. The mother instead receives PAUSED_SAFETY_MESSAGE."""
+    from src.kill_switch import PAUSED_SAFETY_MESSAGE
+
+    # Control the ambient env: MPULSE_PAUSED must not be forcing pause,
+    # and the CHEW chat we're going to pause must be recognizable as
+    # authorized (some KillSwitch implementations check this at pause()).
+    monkeypatch.delenv("MPULSE_PAUSED", raising=False)
+    monkeypatch.setenv("ALERT_CHAT_ID", "chew_chat_1")
+
+    alerts_file = tmp_path / "alerts.jsonl"
+    audit_file = tmp_path / "audit.jsonl"
+
+    kill_switch = _isolated_kill_switch(tmp_path)
+    kill_switch.pause("chew_chat_1")
+    assert kill_switch.is_paused() is True, (
+        "pause() should leave the kill switch paused"
+    )
+
+    pipeline = MPulsePipeline(
+        summarizer=_StubSummarizer(),
+        logger=AuditLogger(audit_file),
+        alerts=AlertDispatcher(alerts_file),
+        kill_switch=kill_switch,
+    )
+
+    # A red-flag emergency message — normally this would short-circuit the
+    # LLM and write both an audit record and an alert. While paused it must
+    # return the safety notice verbatim and touch nothing.
+    reply = pipeline.handle_message("mother_x", "I have heavy bleeding")
+
+    assert reply == PAUSED_SAFETY_MESSAGE, (
+        f"paused pipeline must return PAUSED_SAFETY_MESSAGE verbatim, "
+        f"got: {reply!r}"
+    )
+    assert not audit_file.exists() or audit_file.read_text().strip() == "", (
+        "audit.jsonl must remain empty while paused"
+    )
+    assert not alerts_file.exists() or alerts_file.read_text().strip() == "", (
+        "alerts.jsonl must remain empty while paused"
+    )
+
+
+# ---------------------------------------------------------------------- #
+# 9. Resume restores normal triage
+# ---------------------------------------------------------------------- #
+
+def test_pipeline_resumes_after_kill_switch_resume(
+    tmp_path, monkeypatch
+) -> None:
+    """After kill_switch.resume() succeeds (no MPULSE_PAUSED env override),
+    the pipeline must handle emergencies again and write audit/alert records."""
+    from src.kill_switch import PAUSED_SAFETY_MESSAGE
+
+    monkeypatch.delenv("MPULSE_PAUSED", raising=False)
+    monkeypatch.setenv("ALERT_CHAT_ID", "chew_chat_1")
+
+    alerts_file = tmp_path / "alerts.jsonl"
+    audit_file = tmp_path / "audit.jsonl"
+
+    kill_switch = _isolated_kill_switch(tmp_path)
+    kill_switch.pause("chew_chat_1")
+
+    pipeline = MPulsePipeline(
+        summarizer=_StubSummarizer(),
+        logger=AuditLogger(audit_file),
+        alerts=AlertDispatcher(alerts_file),
+        kill_switch=kill_switch,
+    )
+
+    # --- While paused: emergency message is short-circuited. ---
+    assert (
+        pipeline.handle_message("mother_x", "I have heavy bleeding")
+        == PAUSED_SAFETY_MESSAGE
+    )
+    assert not alerts_file.exists() or alerts_file.read_text().strip() == ""
+
+    # --- Resume: MPULSE_PAUSED is unset, so this must succeed. ---
+    resumed = kill_switch.resume("chew_chat_1")
+    assert resumed is True, (
+        "resume() should return True when MPULSE_PAUSED is not set"
+    )
+    assert kill_switch.is_paused() is False
+
+    # --- After resume: normal emergency short-circuit runs again. ---
+    reply = pipeline.handle_message(
+        "mother_y", "I am bleeding heavily and I feel dizzy"
+    )
+    assert "nearest hospital or clinic immediately" in reply.lower(), (
+        f"expected emergency template after resume, got: {reply!r}"
+    )
+
+    # The resumed triage must produce exactly one EMERGENCY alert and
+    # at least one audit line, mirroring test #4.
+    alert_lines = alerts_file.read_text(encoding="utf-8").splitlines()
+    assert len(alert_lines) == 1, (
+        f"expected exactly 1 alert after resume, got {len(alert_lines)}"
+    )
+    assert json.loads(alert_lines[0])["level"] == "EMERGENCY"
+
+    audit_content = audit_file.read_text(encoding="utf-8")
+    assert audit_content.strip(), "expected audit entries after resumed triage"
+    assert "mother_y" not in audit_content, (
+        "raw user id leaked into the audit log after resume"
     )

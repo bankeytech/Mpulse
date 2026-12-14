@@ -298,6 +298,12 @@ class CaseAlertTracker:
         case.last_alerted_at = ts
         return case
 
+    def get_pending_cases(self) -> list[AlertCase]:          
+        """Return every case currently in PENDING status."""    
+        return [c for c in self._cases.values()                
+                if c.status == "PENDING"]                       
+
+
 
 # ---- Dispatcher ----------------------------------------------------------
 

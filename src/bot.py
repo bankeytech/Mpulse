@@ -2,16 +2,22 @@
 """MPulse conversational pipeline.
 
 Wires together the summarizer, rule engine, classifier, arbiter, templates,
-alert dispatcher, and audit logger into a single per-user conversational flow
-that either asks one clarifying question or produces a final triaged reply.
+alert dispatcher, audit logger, and kill switch into a single per-user
+conversational flow that either asks one clarifying question or produces a
+final triaged reply.
 
-Safety note: the deterministic rule engine always runs *before* the LLM. If a
-red-flag emergency is confirmed by rules alone (e.g. "I am bleeding heavily
-and dizzy"), the pipeline short-circuits and skips the summarizer entirely so
-the reply goes out in milliseconds rather than waiting on a local model.
+Safety notes:
+- The deterministic rule engine always runs *before* the LLM. If a red-flag
+  emergency is confirmed by rules alone (e.g. "I am bleeding heavily and
+  dizzy"), the pipeline short-circuits and skips the summarizer entirely so
+  the reply goes out in milliseconds rather than waiting on a local model.
+- If the kill switch is engaged (operator `/pause`, or MPULSE_PAUSED env var),
+  every inbound message immediately receives PAUSED_SAFETY_MESSAGE — no LLM,
+  classifier, alert, or audit event fires.
 
 Includes a terminal REPL (`run_cli`) and a long-polling Telegram bot loop
-(`run_telegram_polling`).
+(`run_telegram_polling`) that also handles CHEW callback buttons and
+operator commands on the alert channel.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from typing import Any
 from .alerts import AlertDispatcher
 from .arbiter import SafetyArbiter
 from .classifier import TriageClassifier
+from .kill_switch import KillSwitch, PAUSED_SAFETY_MESSAGE
 from .logger import AuditLogger, hash_user_id
 from src.schemas import CaseSummary, TriageLevel
 from .rules import RuleEngine
@@ -54,7 +61,11 @@ _SAFETY_ERROR_MESSAGE = (
     "or clinic immediately."
 )
 
-_TELEGRAM_POLL_TIMEOUT_SECONDS = 35  # slight buffer over the 25s long-poll
+# Shortened long-poll: 5s server timeout + 10s buffer = 15s. Keeps the loop
+# responsive enough that overdue re-alerts fire within a few seconds of SLA
+# expiry, and CHEW button taps are acknowledged promptly.
+_TELEGRAM_POLL_TIMEOUT_SECONDS = 15  # read timeout, buffer over the 5s long-poll
+_TELEGRAM_LONG_POLL_SECONDS = 5      # server-side getUpdates timeout
 _TELEGRAM_SEND_TIMEOUT_SECONDS = 10
 _TELEGRAM_ERROR_BACKOFF_SECONDS = 3.0
 
@@ -104,6 +115,7 @@ class MPulsePipeline:
         templates: TemplateManager | None = None,
         alerts: AlertDispatcher | None = None,
         logger: AuditLogger | None = None,
+        kill_switch: KillSwitch | None = None,
         max_user_turns: int = 2,
     ) -> None:
         self.rules = rules or RuleEngine()
@@ -113,6 +125,7 @@ class MPulsePipeline:
         self.templates = templates or TemplateManager()
         self.alerts = alerts or AlertDispatcher()
         self.logger = logger or AuditLogger()
+        self.kill_switch = kill_switch or KillSwitch()
         self.max_user_turns = max_user_turns
 
         # str(user_id) -> list of {"role": ..., "content": ...} messages.
@@ -124,6 +137,12 @@ class MPulsePipeline:
 
     def handle_message(self, user_id: str | int, text: str) -> str:
         """Process one inbound message and return the bot's reply."""
+        # ---- Kill switch: short-circuit EVERYTHING while paused ----
+        # Checked before /start too, so a paused bot still warns mothers
+        # rather than silently dropping the message.
+        if self.kill_switch.is_paused():
+            return PAUSED_SAFETY_MESSAGE
+
         session_key = str(user_id)
 
         # ---- Session reset: /start or blank text ----
@@ -176,7 +195,11 @@ class MPulsePipeline:
 
         # Step 4 — Final triage: classifier → arbiter → log → alert → template.
         classifier_result = self.classifier.classify(summary)
-        decision = self.arbiter.decide(rule_result, classifier_result)
+        decision = self.arbiter.decide(
+            rule_result,
+            classifier_result,
+            is_unclear=not summary.is_complete,
+        )
 
         self.logger.log_triage_event(
             user_id, rule_result, classifier_result, decision, summary
@@ -222,7 +245,16 @@ def run_telegram_polling(
     pipeline: MPulsePipeline | None = None,
     token: str | None = None,
 ) -> None:
-    """Long-poll Telegram's getUpdates endpoint and reply to each message."""
+    """Long-poll Telegram's getUpdates endpoint and reply to each message.
+
+    Handles three update shapes:
+      * Mother chat messages  → pipeline.handle_message(...)
+      * CHEW channel commands → /pause, /resume, /status (authorized chats only)
+      * CHEW button callbacks → tracker.apply_callback + channel update
+
+    On every tick (even when there are no new updates) the loop also checks the
+    alert tracker for SLA-overdue cases and fires re-alerts.
+    """
     pipeline = pipeline or MPulsePipeline()
     token = (token or os.getenv("TELEGRAM_BOT_TOKEN", "")).strip()
 
@@ -235,6 +267,10 @@ def run_telegram_polling(
     offset = 0
 
     while True:
+        # ---- SLA watchdog: fire re-alerts for overdue cases ----
+        # Runs every tick regardless of whether updates is empty.
+        _check_overdue_cases(pipeline)
+
         try:
             updates = _telegram_get_updates(
                 base, offset, _TELEGRAM_POLL_TIMEOUT_SECONDS
@@ -253,6 +289,12 @@ def run_telegram_polling(
             if update_id is not None:
                 offset = update_id + 1
 
+            # ---- CHEW button callback ----
+            cq = update.get("callback_query")
+            if cq:
+                _handle_callback_query(base, pipeline, cq)
+                continue
+
             message = update.get("message") or {}
             chat = message.get("chat") or {}
             chat_id = chat.get("id")
@@ -261,6 +303,19 @@ def run_telegram_polling(
             if chat_id is None or not isinstance(text, str):
                 continue
 
+            # ---- CHEW channel commands ----
+            # Authorized chats are the CHEW/alert channel: parse /pause,
+            # /resume, /status, and ignore anything else (group chatter,
+            # forwarded mother messages, etc.) rather than feeding it to the
+            # triage pipeline.
+            if pipeline.kill_switch.is_authorized(chat_id):
+                try:
+                    _handle_chew_command(base, pipeline, chat_id, text)
+                except Exception as exc:  # noqa: BLE001 — keep the bot responding
+                    print(f"[telegram] CHEW command error: {exc}")
+                continue
+
+            # ---- Mother chat → triage pipeline ----
             try:
                 reply = pipeline.handle_message(chat_id, text)
             except Exception as exc:  # noqa: BLE001 — keep the bot responding
@@ -282,10 +337,201 @@ def run_telegram_polling(
                 )
 
 
+# ---------------------------------------------------------------------- #
+# Overdue-case watchdog
+# ---------------------------------------------------------------------- #
+
+def _check_overdue_cases(pipeline: MPulsePipeline) -> None:
+    """Fire re-alerts for any case whose SLA timer has expired."""
+    tracker = getattr(pipeline.alerts, "tracker", None)
+    if tracker is None or not hasattr(tracker, "get_overdue_cases"):
+        return
+
+    try:
+        overdue = tracker.get_overdue_cases()
+    except Exception as exc:  # noqa: BLE001 — watchdog must not crash the loop
+        print(f"[telegram] get_overdue_cases failed: {exc}")
+        return
+
+    for case in overdue or []:
+        try:
+            pipeline.alerts.send_realert(case)
+        except Exception as exc:  # noqa: BLE001
+            print(
+                f"[telegram] send_realert failed for case "
+                f"{getattr(case, 'case_id', '?')}: {exc}"
+            )
+
+
+# ---------------------------------------------------------------------- #
+# CHEW callback handling
+# ---------------------------------------------------------------------- #
+
+def _handle_callback_query(
+    base_url: str, pipeline: MPulsePipeline, cq: dict[str, Any]
+) -> None:
+    """Handle a CHEW tapping Acknowledge / Called mother / Referred / Resolved."""
+    cq_id = cq.get("id")
+    data = cq.get("data")
+    from_id = (cq.get("from") or {}).get("id")
+    msg_chat_id = ((cq.get("message") or {}).get("chat") or {}).get("id")
+
+    # ---- Authorization gate: silently refuse non-CHEW chats ----
+    if not pipeline.kill_switch.is_authorized(msg_chat_id):
+        try:
+            _telegram_answer_callback(
+                base_url, cq_id, "Unauthorized", _TELEGRAM_SEND_TIMEOUT_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[telegram] answerCallbackQuery failed: {exc}")
+        return
+
+    if not data:
+        try:
+            _telegram_answer_callback(
+                base_url, cq_id, "No action", _TELEGRAM_SEND_TIMEOUT_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[telegram] answerCallbackQuery failed: {exc}")
+        return
+
+    # ---- Apply the transition ----
+    try:
+        case, confirmation = pipeline.alerts.tracker.apply_callback(
+            data, actor_id=from_id
+        )
+    except ValueError as exc:
+        # Stale button, already-resolved case, malformed data, etc. Tell the
+        # operator what happened without crashing the loop.
+        try:
+            _telegram_answer_callback(
+                base_url,
+                cq_id,
+                f"Invalid action: {exc}",
+                _TELEGRAM_SEND_TIMEOUT_SECONDS,
+            )
+        except Exception as exc2:  # noqa: BLE001
+            print(f"[telegram] answerCallbackQuery failed: {exc2}")
+        return
+    except Exception as exc:  # noqa: BLE001 — keep the bot responding
+        print(f"[telegram] apply_callback error: {exc}")
+        try:
+            _telegram_answer_callback(
+                base_url,
+                cq_id,
+                "Error processing action",
+                _TELEGRAM_SEND_TIMEOUT_SECONDS,
+            )
+        except Exception as exc2:  # noqa: BLE001
+            print(f"[telegram] answerCallbackQuery failed: {exc2}")
+        return
+
+    # ---- Acknowledge the tap with the tracker's confirmation text ----
+    try:
+        _telegram_answer_callback(
+            base_url, cq_id, confirmation, _TELEGRAM_SEND_TIMEOUT_SECONDS
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[telegram] answerCallbackQuery failed: {exc}")
+
+    # ---- Post a short visible update in the CHEW channel ----
+    if msg_chat_id is not None:
+        update_text = (
+            f"Updated Case #{getattr(case, 'case_id', '?')}: "
+            f"{getattr(case, 'status', '?')} "
+            f"(by #{hash_user_id(from_id)})"
+        )
+        try:
+            _telegram_send_message(
+                base_url, msg_chat_id, update_text, _TELEGRAM_SEND_TIMEOUT_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[telegram] sendMessage (callback update) failed: {exc}")
+
+
+# ---------------------------------------------------------------------- #
+# CHEW channel commands
+# ---------------------------------------------------------------------- #
+
+def _handle_chew_command(
+    base_url: str, pipeline: MPulsePipeline, chat_id: int | str, text: str
+) -> None:
+    """Process /pause, /resume, /status from an authorized CHEW chat.
+
+    Any other message from an authorized chat is deliberately ignored — it is
+    group chatter, not a mother's symptom report.
+    """
+    parts = text.strip().split()
+    if not parts:
+        return
+    # Telegram groups sometimes append "@botname" to commands.
+    cmd = parts[0].lower().split("@", 1)[0]
+
+    if cmd == "/pause":
+        pipeline.kill_switch.pause(chat_id)
+        reply = (
+            "MPulse automated triage PAUSED. "
+            "Mothers will receive the emergency safety notice."
+        )
+    elif cmd == "/resume":
+        resumed = pipeline.kill_switch.resume(chat_id)
+        if resumed:
+            reply = "MPulse automated triage RESUMED."
+        else:
+            reply = (
+                "MPulse automated triage is still PAUSED "
+                "(MPULSE_PAUSED env var is forcing pause)."
+            )
+    elif cmd == "/status":
+        paused = pipeline.kill_switch.is_paused()
+        pending = _count_pending_cases(pipeline)
+        state = "PAUSED" if paused else "ACTIVE"
+        reply = f"MPulse status: {state}. Pending cases: {pending}."
+    else:
+        # Not a recognized command — ignore rather than feed to triage.
+        return
+
+    try:
+        _telegram_send_message(
+            base_url, chat_id, reply, _TELEGRAM_SEND_TIMEOUT_SECONDS
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[telegram] sendMessage (CHEW command) failed: {exc}")
+
+
+def _count_pending_cases(pipeline: MPulsePipeline) -> int:
+    """Best-effort count of PENDING cases in the alert tracker."""
+    tracker = getattr(pipeline.alerts, "tracker", None)
+    if tracker is None:
+        return 0
+
+    if hasattr(tracker, "get_pending_cases"):
+        try:
+            return len(tracker.get_pending_cases())
+        except Exception:  # noqa: BLE001
+            pass
+
+    all_cases = getattr(tracker, "cases", None)
+    if all_cases is None:
+        return 0
+
+    cases_iter = all_cases.values() if isinstance(all_cases, dict) else all_cases
+    return sum(
+        1 for c in cases_iter if getattr(c, "status", None) == "PENDING"
+    )
+
+
+# ---------------------------------------------------------------------- #
+# Telegram HTTP helpers
+# ---------------------------------------------------------------------- #
+
 def _telegram_get_updates(
     base_url: str, offset: int, read_timeout: float
 ) -> list[dict[str, Any]]:
-    url = f"{base_url}/getUpdates?timeout=25&offset={offset}"
+    url = (
+        f"{base_url}/getUpdates"
+        f"?timeout={_TELEGRAM_LONG_POLL_SECONDS}&offset={offset}"
+    )
     with urllib.request.urlopen(url, timeout=read_timeout) as response:
         payload = json.loads(response.read().decode("utf-8"))
     if not payload.get("ok", False):
@@ -298,6 +544,25 @@ def _telegram_send_message(
 ) -> None:
     url = f"{base_url}/sendMessage"
     body = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        response.read()
+
+
+def _telegram_answer_callback(
+    base_url: str, callback_query_id: str | None, text: str, timeout: float
+) -> None:
+    if not callback_query_id:
+        return
+    url = f"{base_url}/answerCallbackQuery"
+    body = json.dumps(
+        {"callback_query_id": callback_query_id, "text": text}
+    ).encode("utf-8")
     request = urllib.request.Request(
         url,
         data=body,

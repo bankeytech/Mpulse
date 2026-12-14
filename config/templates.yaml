@@ -1,17 +1,46 @@
+# ── Triage replies ──────────────────────────────────────────────────────
+# Placeholders are optional and are filled safely at render time:
+#   {case_id}      -> e.g. "pending"
+#   {stage_label}  -> e.g. "your symptoms"
 EMERGENCY: >
   Please go to the nearest hospital or clinic immediately.
   A health worker is being alerted urgently about your case.
+  Reference: Case #{case_id}.
   Do not wait — seek care right away.
 
 PRIORITY: >
   A health worker has been alerted to review your case soon.
+  Reference: Case #{case_id} — this concerns {stage_label}.
   Please visit a clinic today. If your symptoms get worse,
   go to the nearest health facility immediately.
 
 ROUTINE: >
   Thank you for reporting your symptoms.
+  Reference: Case #{case_id} — this concerns {stage_label}.
   A health worker will review your message.
   Please continue to watch for any danger signs such as
   heavy bleeding, severe headache, blurred vision,
   reduced baby movement, convulsions, or high fever,
   and seek care promptly if they appear.
+
+# ── Non-triage notices ──────────────────────────────────────────────────
+UNCLEAR: >
+  I could not understand your message clearly.
+  A health worker has been alerted and will review it.
+  If you or your baby have any danger signs — such as heavy bleeding,
+  severe headache, blurred vision, reduced baby movement, convulsions,
+  or high fever — please go to the nearest clinic immediately.
+
+CHECK_IN: >
+  Hello, and welcome. I am here to help you report symptoms
+  during pregnancy, after birth, or for your baby.
+  Please tell me what you are experiencing and when it started.
+
+# ── Approved single-question strings, keyed by missing field ────────────
+CLARIFYING_QUESTIONS:
+  stage: "Are you asking about yourself during pregnancy, after birth, or about your baby?"
+  weeks_or_age: "How many weeks pregnant are you, or how old is your baby?"
+  onset_time: "When did this symptom start?"
+  duration_hours: "How long have you had this symptom?"
+  severity_reported: "How severe does it feel — mild, moderate, or severe?"
+  default: "Could you tell me when this symptom started and how severe it feels?"
