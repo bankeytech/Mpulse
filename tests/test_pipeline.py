@@ -416,3 +416,367 @@ def test_pipeline_resumes_after_kill_switch_resume(
     assert "mother_y" not in audit_content, (
         "raw user id leaked into the audit log after resume"
     )
+
+
+    # ====================================================================== #
+# E2E tests for all three triage levels (stubbed summarizers, no Ollama)
+# ====================================================================== #
+
+
+class _SevereIncompleteSummarizer:
+    """Turn-1 stub: severe symptom, incomplete summary, no danger signs.
+
+    Reproduces the emergency-delay bug the pipeline must not suffer from —
+    severe symptoms must never sit waiting on a Turn-2 clarifying question.
+    """
+
+    def summarize(self, messages: list[dict[str, str]]) -> CaseSummary:
+        return CaseSummary(
+            chief_complaint="severe headache",
+            severity_reported="severe",
+            is_complete=False,
+            missing_information=[],
+            danger_signs=[],
+        )
+
+
+class _PrioritySummarizer:
+    """Stub returning a moderate, complete summary → PRIORITY triage."""
+
+    def summarize(self, messages: list[dict[str, str]]) -> CaseSummary:
+        return CaseSummary(
+            chief_complaint="moderate backache",
+            severity_reported="moderate",
+            is_complete=True,
+            duration_hours=4.0,
+            gestational_weeks=25,
+            danger_signs=[],
+            missing_information=[],
+        )
+
+
+class _RoutineSummarizer:
+    """Stub returning a complete, mild, danger-sign-free summary → ROUTINE."""
+
+    def summarize(self, messages: list[dict[str, str]]) -> CaseSummary:
+        return CaseSummary(
+            chief_complaint="mild backache",
+            severity_reported="mild",
+            is_complete=True,
+            duration_hours=2.0,
+            gestational_weeks=20,
+            danger_signs=[],
+            missing_information=[],
+        )
+
+
+class _InjectedFreeformSummarizer:
+    """Stub that tries to smuggle free-form model text into the reply.
+
+    The pipeline must NOT echo ``clarifying_question``; it must use the
+    approved YAML string for the missing field instead.
+    """
+
+    def summarize(self, messages: list[dict[str, str]]) -> CaseSummary:
+        return CaseSummary(
+            chief_complaint="something",
+            is_complete=False,
+            missing_information=["weeks_or_age"],
+            clarifying_question="INJECTED FREEFORM MODEL TEXT?",
+            danger_signs=[],
+        )
+
+
+# ---------------------------------------------------------------------- #
+# E2E EMERGENCY (a): rule-engine short-circuit
+# ---------------------------------------------------------------------- #
+
+def test_e2e_emergency_rule_short_circuit(tmp_path) -> None:
+    """'heavy bleeding' triggers the rule engine → EMERGENCY template, alert,
+    and audit entry — without touching the summarizer."""
+    alerts_file = tmp_path / "alerts.jsonl"
+    audit_file = tmp_path / "audit.jsonl"
+
+    pipeline = MPulsePipeline(
+        summarizer=_StubSummarizer(),
+        logger=AuditLogger(audit_file),
+        alerts=AlertDispatcher(alerts_file),
+        kill_switch=_isolated_kill_switch(tmp_path),
+    )
+
+    reply = pipeline.handle_message("mother_em_a", "I have heavy bleeding")
+
+    assert "nearest hospital or clinic immediately" in reply.lower(), (
+        f"expected EMERGENCY template, got: {reply!r}"
+    )
+    assert not reply.endswith("?"), (
+        f"emergency path must not ask a clarifying question: {reply!r}"
+    )
+
+    # Exactly one EMERGENCY alert written to disk.
+    alert_lines = alerts_file.read_text(encoding="utf-8").splitlines()
+    assert len(alert_lines) == 1
+    assert json.loads(alert_lines[0])["level"] == "EMERGENCY"
+
+    # Audit log written, and raw user_id must not leak.
+    audit_content = audit_file.read_text(encoding="utf-8")
+    assert audit_content.strip()
+    assert "mother_em_a" not in audit_content
+
+
+# ---------------------------------------------------------------------- #
+# E2E EMERGENCY (b): severe symptom, incomplete summary → no Turn-2 delay
+# ---------------------------------------------------------------------- #
+
+def test_e2e_emergency_severe_skips_clarifying_question(tmp_path) -> None:
+    """severity_reported='severe' with is_complete=False on Turn 1 must NOT
+    ask a clarifying question — it must immediately return the EMERGENCY
+    template and dispatch an EMERGENCY alert."""
+    alerts_file = tmp_path / "alerts.jsonl"
+    audit_file = tmp_path / "audit.jsonl"
+
+    pipeline = MPulsePipeline(
+        summarizer=_SevereIncompleteSummarizer(),
+        logger=AuditLogger(audit_file),
+        alerts=AlertDispatcher(alerts_file),
+        kill_switch=_isolated_kill_switch(tmp_path),
+    )
+
+    reply = pipeline.handle_message("mother_em_b", "I feel very unwell")
+
+    # Bug fix: severe symptoms must never wait for Turn 2 clarification.
+    assert not reply.endswith("?"), (
+        f"severe symptom must not trigger a clarifying question: {reply!r}"
+    )
+    assert "nearest hospital or clinic immediately" in reply.lower(), (
+        f"expected EMERGENCY template, got: {reply!r}"
+    )
+
+    alert_lines = alerts_file.read_text(encoding="utf-8").splitlines()
+    assert len(alert_lines) == 1, (
+        f"expected exactly 1 alert for severe Turn-1 case, got {len(alert_lines)}"
+    )
+    assert json.loads(alert_lines[0])["level"] == "EMERGENCY"
+
+    audit_content = audit_file.read_text(encoding="utf-8")
+    assert audit_content.strip()
+    assert "mother_em_b" not in audit_content
+
+
+# ---------------------------------------------------------------------- #
+# E2E PRIORITY: moderate complete case → PRIORITY template + 1 alert
+# ---------------------------------------------------------------------- #
+
+def test_e2e_priority_case(tmp_path) -> None:
+    """A complete, moderate-severity case routes to PRIORITY: returns the
+    PRIORITY template with {case_id} rendered, writes audit, and dispatches
+    exactly one PRIORITY alert."""
+    alerts_file = tmp_path / "alerts.jsonl"
+    audit_file = tmp_path / "audit.jsonl"
+
+    pipeline = MPulsePipeline(
+        summarizer=_PrioritySummarizer(),
+        logger=AuditLogger(audit_file),
+        alerts=AlertDispatcher(alerts_file),
+        kill_switch=_isolated_kill_switch(tmp_path),
+    )
+
+    reply = pipeline.handle_message(
+        "mother_pr", "moderate backache for 4 hours, 25 weeks pregnant"
+    )
+
+    # PRIORITY template text.
+    assert "health worker has been alerted" in reply.lower(), (
+        f"expected PRIORITY template, got: {reply!r}"
+    )
+    # {case_id} placeholder is rendered (no raw braces left behind).
+    assert "Reference: Case #" in reply, (
+        f"expected rendered case_id in reply, got: {reply!r}"
+    )
+    assert "{case_id}" not in reply, (
+        f"unrendered placeholder leaked into reply: {reply!r}"
+    )
+    assert "{stage_label}" not in reply
+
+    alert_lines = alerts_file.read_text(encoding="utf-8").splitlines()
+    assert len(alert_lines) == 1, (
+        f"expected exactly 1 PRIORITY alert, got {len(alert_lines)}"
+    )
+    assert json.loads(alert_lines[0])["level"] == "PRIORITY"
+
+    audit_content = audit_file.read_text(encoding="utf-8")
+    assert "PRIORITY" in audit_content
+    assert "mother_pr" not in audit_content
+
+
+# ---------------------------------------------------------------------- #
+# E2E ROUTINE: complete mild case → ROUTINE template, 0 alerts
+# ---------------------------------------------------------------------- #
+
+def test_e2e_routine_case_dispatches_no_alerts(tmp_path) -> None:
+    """A complete, mild, high-confidence case routes to ROUTINE: returns the
+    ROUTINE template, logs ROUTINE to audit, and dispatches ZERO alerts."""
+    alerts_file = tmp_path / "alerts.jsonl"
+    audit_file = tmp_path / "audit.jsonl"
+
+    pipeline = MPulsePipeline(
+        summarizer=_RoutineSummarizer(),
+        logger=AuditLogger(audit_file),
+        alerts=AlertDispatcher(alerts_file),
+        kill_switch=_isolated_kill_switch(tmp_path),
+    )
+
+    reply = pipeline.handle_message(
+        "mother_rt", "mild backache for 2 hours, 20 weeks pregnant"
+    )
+
+    assert "thank you for reporting your symptoms" in reply.lower(), (
+        f"expected ROUTINE template, got: {reply!r}"
+    )
+    assert "Reference: Case #" in reply
+
+    # Zero alerts for ROUTINE — audit only.
+    assert (
+        not alerts_file.exists() or alerts_file.read_text().strip() == ""
+    ), (
+        f"ROUTINE must not dispatch alerts; alerts.jsonl: "
+        f"{alerts_file.read_text() if alerts_file.exists() else '<missing>'!r}"
+    )
+
+    # Audit entry still written, labelled ROUTINE, PII-free.
+    audit_content = audit_file.read_text(encoding="utf-8")
+    assert "ROUTINE" in audit_content
+    assert "mother_rt" not in audit_content
+
+
+# ---------------------------------------------------------------------- #
+# No free-form LLM text leak
+# ---------------------------------------------------------------------- #
+
+def test_clarifying_question_never_echoes_freeform_model_text(tmp_path) -> None:
+    """Even if the summarizer returns a clarifying_question containing free-form
+    model text, the pipeline must use the locked YAML question for the missing
+    field and never echo the model's text."""
+    alerts_file = tmp_path / "alerts.jsonl"
+    audit_file = tmp_path / "audit.jsonl"
+
+    pipeline = MPulsePipeline(
+        summarizer=_InjectedFreeformSummarizer(),
+        logger=AuditLogger(audit_file),
+        alerts=AlertDispatcher(alerts_file),
+        kill_switch=_isolated_kill_switch(tmp_path),
+    )
+
+    reply = pipeline.handle_message("mother_inj", "I feel unwell")
+
+    assert "INJECTED FREEFORM" not in reply, (
+        f"free-form model text leaked into the reply: {reply!r}"
+    )
+
+    # The reply must be exactly the approved YAML question for weeks_or_age.
+    expected = pipeline.templates.get_clarifying_question(["weeks_or_age"])
+    assert reply == expected, (
+        f"expected locked YAML question for weeks_or_age, got: {reply!r}"
+    )
+    assert reply.endswith("?"), (
+        f"clarifying question should end with a question mark: {reply!r}"
+    )
+
+    # No triage happened, so no alerts/audit.
+    assert not alerts_file.exists() or alerts_file.read_text().strip() == ""
+    assert not audit_file.exists() or audit_file.read_text().strip() == ""
+
+
+# ====================================================================== #
+# Regressions: newborn emergency + offline-fallback skips clarification
+# ====================================================================== #
+
+def test_e2e_newborn_emergency_short_circuit(tmp_path) -> None:
+    """A newborn danger phrase ("not breathing") must short-circuit via the
+    rule engine → EMERGENCY template on Turn 1 and dispatch exactly one
+    EMERGENCY alert. Guards against the newborn_breathing_unresponsive rule
+    going missing from config/red_flags.yaml."""
+    alerts_file = tmp_path / "alerts.jsonl"
+    audit_file = tmp_path / "audit.jsonl"
+
+    pipeline = MPulsePipeline(
+        summarizer=_StubSummarizer(),
+        logger=AuditLogger(audit_file),
+        alerts=AlertDispatcher(alerts_file),
+        kill_switch=_isolated_kill_switch(tmp_path),
+    )
+
+    reply = pipeline.handle_message("mother_nb", "my baby is not breathing")
+
+    assert not reply.endswith("?"), (
+        f"newborn emergency must not trigger a clarifying question: {reply!r}"
+    )
+    assert "nearest hospital or clinic immediately" in reply.lower(), (
+        f"expected EMERGENCY template, got: {reply!r}"
+    )
+
+    alert_lines = alerts_file.read_text(encoding="utf-8").splitlines()
+    assert len(alert_lines) == 1, (
+        f"expected exactly 1 EMERGENCY alert, got {len(alert_lines)}"
+    )
+    assert json.loads(alert_lines[0])["level"] == "EMERGENCY"
+
+    audit_content = audit_file.read_text(encoding="utf-8")
+    assert audit_content.strip(), "expected audit entries for newborn emergency"
+    assert "mother_nb" not in audit_content, (
+        "raw user id leaked into the audit log"
+    )
+
+
+class _OfflineFallbackSummarizer:
+    """Stub simulating a CaseSummarizer outage.
+
+    Sets ``last_used_fallback = True`` and returns an incomplete summary with
+    no danger signs and no reported severity. Normally the pipeline would ask
+    a Turn-1 clarifying question; the fallback flag must force it to triage
+    immediately via SafetyArbiter → PRIORITY + 1 alert.
+    """
+
+    last_used_fallback = True
+
+    def summarize(self, messages: list[dict[str, str]]) -> CaseSummary:
+        return CaseSummary(
+            chief_complaint="dizzy",
+            is_complete=False,
+            danger_signs=[],
+            missing_information=[],
+        )
+
+
+def test_offline_fallback_skips_clarifying_question(tmp_path) -> None:
+    """When the summarizer used its fallback path, the pipeline must not ask
+    a Turn-1 clarifying question — it must triage immediately (escalating via
+    SafetyArbiter to PRIORITY and dispatching 1 alert)."""
+    alerts_file = tmp_path / "alerts.jsonl"
+    audit_file = tmp_path / "audit.jsonl"
+
+    pipeline = MPulsePipeline(
+        summarizer=_OfflineFallbackSummarizer(),
+        logger=AuditLogger(audit_file),
+        alerts=AlertDispatcher(alerts_file),
+        kill_switch=_isolated_kill_switch(tmp_path),
+    )
+
+    reply = pipeline.handle_message("mother_fb", "I feel dizzy")
+
+    assert not reply.endswith("?"), (
+        f"offline-fallback summarizer must skip clarifying question: {reply!r}"
+    )
+
+    alert_lines = alerts_file.read_text(encoding="utf-8").splitlines()
+    assert len(alert_lines) == 1, (
+        f"expected exactly 1 alert for fallback triage, got {len(alert_lines)}"
+    )
+    assert json.loads(alert_lines[0])["level"] == "PRIORITY", (
+        f"expected PRIORITY alert from fallback escalation, "
+        f"got {alert_lines[0]!r}"
+    )
+
+    audit_content = audit_file.read_text(encoding="utf-8")
+    assert audit_content.strip()
+    assert "mother_fb" not in audit_content

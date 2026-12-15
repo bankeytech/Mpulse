@@ -14,6 +14,11 @@ Safety notes:
 - If the kill switch is engaged (operator `/pause`, or MPULSE_PAUSED env var),
   every inbound message immediately receives PAUSED_SAFETY_MESSAGE — no LLM,
   classifier, alert, or audit event fires.
+- Replies are template-only: every user-facing string comes from
+  config/templates.yaml via TemplateManager. Free-form model text is never
+  echoed to the mother.
+- Alerts are dispatched only for PRIORITY or EMERGENCY cases; ROUTINE cases
+  are logged for audit but produce no alert traffic.
 
 Includes a terminal REPL (`run_cli`) and a long-polling Telegram bot loop
 (`run_telegram_polling`) that also handles CHEW callback buttons and
@@ -41,16 +46,18 @@ from .summarizer import CaseSummarizer
 from .templates import TemplateManager
 
 
-_DEFAULT_CLARIFYING_QUESTION = (
-    "Could you tell me how long you have had this symptom and how severe it feels?"
-)
+# Fixed whitelist mapping a normalized stage label to the phrase substituted
+# into the triage template's {stage_label} placeholder. Keeps us from ever
+# echoing raw model text into a reply.
+_STAGE_LABELS = {
+    "pregnancy": "your pregnancy",
+    "after birth": "care after birth",
+    "baby": "your baby",
+    "unknown": "your symptoms",
+}
 
-_WELCOME_MESSAGE = (
-    "Hello, I'm MPulse, your maternal health assistant. "
-    "Please describe your symptoms in your own words — for example, what you "
-    "are feeling, how long it has been going on, and how many weeks pregnant "
-    "you are. If anything feels very wrong, say so clearly."
-)
+# Levels for which we dispatch an alert to the CHEW channel.
+_ALERT_LEVELS = frozenset({TriageLevel.PRIORITY, TriageLevel.EMERGENCY})
 
 # Sent when something unexpected breaks on our side. Must still direct a mother
 # in danger to care — a generic "please try again" is a health-safety risk.
@@ -149,7 +156,7 @@ class MPulsePipeline:
         stripped = (text or "").strip()
         if not stripped or stripped.lower() == "/start":
             self._sessions.pop(session_key, None)
-            return _WELCOME_MESSAGE
+            return self.templates.get_named("CHECK_IN")
 
         session = self._sessions.setdefault(session_key, [])
         session.append({"role": "user", "content": text})
@@ -180,15 +187,27 @@ class MPulsePipeline:
             )
 
             # Step 3 — Ask a clarifying question when it's safe and useful.
+            # Never delay a severe symptom for a Turn-2 clarification: the
+            # clinician needs that report now, not after a question round-trip.
+            # Also skip the question when the summarizer fell back (e.g. LLM
+            # outage): we can't trust the incompleteness signal, so route
+            # straight to SafetyArbiter → PRIORITY/EMERGENCY triage instead of
+            # asking the mother a question we might not correctly interpret.
             should_ask = (
                 not rule_result.triggered
                 and not summary.danger_signs
                 and not summary.is_complete
+                and (summary.severity_reported or "").strip().lower() != "severe"
+                and not getattr(self.summarizer, "last_used_fallback", False)
                 and user_turns < self.max_user_turns
             )
             if should_ask:
-                question = (
-                    summary.clarifying_question or _DEFAULT_CLARIFYING_QUESTION
+                # Locked to approved YAML strings — never echo free-form model
+                # text. TemplateManager picks the question for the first
+                # recognized missing field, falling back to CLARIFYING_QUESTIONS
+                # ["default"].
+                question = self.templates.get_clarifying_question(
+                    summary.missing_information
                 )
                 session.append({"role": "assistant", "content": question})
                 return question
@@ -204,9 +223,38 @@ class MPulsePipeline:
         self.logger.log_triage_event(
             user_id, rule_result, classifier_result, decision, summary
         )
-        self.alerts.dispatch(user_id, summary, rule_result, decision)
 
-        reply = self.templates.get_reply(decision.final_level)
+        # Only PRIORITY+ cases generate alert traffic. ROUTINE is audited but
+        # silent on the CHEW channel.
+        alert_record = (
+            self.alerts.dispatch(user_id, summary, rule_result, decision)
+            if decision.final_level in _ALERT_LEVELS
+            else None
+        )
+
+        # Map the summary's stage through a fixed whitelist so we never echo
+        # raw model text into a mother-facing reply.
+        raw_stage = getattr(summary, "stage", None)
+        stage = (
+            raw_stage.strip().lower()
+            if isinstance(raw_stage, str) and raw_stage.strip()
+            else "unknown"
+        )
+        stage_label = _STAGE_LABELS.get(stage, _STAGE_LABELS["unknown"])
+
+        # Extract the case_id the alert dispatcher assigned (if any). Falls
+        # back to "logged" for ROUTINE cases or if the dispatcher didn't
+        # return a structured record.
+        if isinstance(alert_record, dict):
+            case_id = alert_record.get("case_id", "logged")
+        else:
+            case_id = "logged"
+
+        reply = self.templates.render_triage(
+            decision.final_level,
+            case_id=case_id,
+            stage_label=stage_label,
+        )
 
         # Reset the session so the next symptom report starts fresh.
         self._sessions.pop(session_key, None)

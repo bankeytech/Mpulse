@@ -4,19 +4,45 @@ emergency:
     - "bleeding heavily"
     - "soaked pad"
     - "passing clots"
+    # common typo — mothers type fast on feature phones
+    - "bleading"
+
   convulsions:
     - "convulsion"
     - "fitting"
     - "seizure"
     - "unconscious"
+    # common typos / lay descriptions
+    - "convulsh"
+    - "baby is jerking"
+
   severe_headache_vision:
     - "blurred vision"
     - "seeing spots"
     - "severe headache"
+
   reduced_fetal_movement:
     - "baby not moving"
     - "baby stopped moving"
     - "no movement"
+
+  # Newborn danger signs — specific phrases chosen to avoid false positives
+  # (e.g. "not responding" alone is ambiguous, but "not breathing"/"baby is blue"
+  # are unambiguous newborn red flags).
+  newborn_breathing_unresponsive:
+    - "not breathing"
+    - "stopped breathing"
+    - "turning blue"
+    - "baby is blue"
+    - "not responding"
+    - "not waking up"
+
+  # Preterm rupture / cord / placenta red flags.
+  preterm_rupture_cord:
+    - "water broke"
+    - "green water"
+    - "cord is bleeding"
+    - "placenta has not come"
 
 priority:
   vaginal_bleeding:
